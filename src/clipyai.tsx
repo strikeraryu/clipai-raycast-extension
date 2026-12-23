@@ -5,8 +5,6 @@ import {
   showToast,
   Toast,
   Clipboard,
-  getPreferenceValues,
-  openExtensionPreferences,
   Detail,
   useNavigation,
   Form,
@@ -18,90 +16,13 @@ import { useState, useEffect, useCallback } from "react";
 import { ChatMessage, HotKey, EnhancedClipboardData, HistoryItem } from "./types";
 import { HotkeysSettingsView } from "./components/settings";
 import { HistoryView } from "./components/history";
+import { AISetupView } from "./components/ai-setup";
 import { ResultView } from "./components/ResultView";
-import { DEFAULT_CONFIG } from "./constants";
+import { ActiveSetup, callAI, getActiveSetup, getSettings, providerLabel } from "./providers";
 import { DEFAULT_HOTKEYS } from "./hotkeys";
+import { QUICK_ACTION_SYSTEM_PROMPT } from "./constants";
 import fs from "fs";
 import { showFailureToast } from "@raycast/utils";
-
-// Utility function to check if model supports vision
-function isVisionModel(model: string): boolean {
-  const visionModels = ["gpt-4o", "gpt-4o-mini", "gpt-4-turbo", "gpt-4-vision-preview", "gpt-4-turbo-2024-04-09"];
-  return visionModels.some((visionModel) => model.toLowerCase().includes(visionModel.toLowerCase()));
-}
-
-// Enhanced OpenAI API call with vision support
-async function callOpenAI(messages: ChatMessage[], preferences: Preferences): Promise<string> {
-  try {
-    const temperature = parseFloat(preferences.temperature) || DEFAULT_CONFIG.temperature;
-    const maxTokens = parseInt(preferences.maxTokens) || DEFAULT_CONFIG.maxTokens;
-    let model = preferences.model || DEFAULT_CONFIG.model;
-
-    // Check if any message contains images
-    const hasImages = messages.some(
-      (msg) => Array.isArray(msg.content) && msg.content.some((content) => content.type === "image_url"),
-    );
-
-    // Auto-switch to vision model if images are present and current model doesn't support vision
-    if (hasImages && !isVisionModel(model)) {
-      model = "gpt-4o"; // Default vision model
-      showToast({
-        style: Toast.Style.Success,
-        title: "Switched to Vision Model",
-        message: `Using ${model} for image processing`,
-      });
-    }
-
-    const response = await fetch("https://api.openai.com/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${preferences.apiKey}`,
-      },
-      body: JSON.stringify({
-        model: model,
-        messages: messages,
-        max_tokens: hasImages ? Math.min(maxTokens, 4096) : maxTokens, // Vision models have token limits
-        temperature: temperature,
-      }),
-    });
-
-    if (!response.ok) {
-      let errorMessage = `HTTP ${response.status}: ${response.statusText}`;
-      try {
-        const errorData = await response.json();
-        if (
-          typeof errorData === "object" &&
-          errorData !== null &&
-          "error" in errorData &&
-          errorData.error &&
-          typeof errorData.error === "object" &&
-          "message" in errorData.error
-        ) {
-          errorMessage = (errorData.error as { message: string }).message;
-        }
-      } catch {
-        /* ignore */
-      }
-      throw new Error(errorMessage);
-    }
-
-    const data = (await response.json()) as { choices: { message: { content: string } }[] };
-    if (!data.choices || !data.choices[0] || !data.choices[0].message) {
-      throw new Error("Invalid response format from OpenAI API");
-    }
-    const content = data.choices[0].message.content;
-    if (typeof content !== "string") {
-      throw new Error("OpenAI response content is not a string");
-    }
-    return content;
-  } catch (error) {
-    if (error instanceof Error) {
-      throw error;
-    }
-    throw new Error("Failed to call OpenAI API");
-  }
-}
 
 // Enhanced clipboard loading with image support
 async function loadClipboardData(): Promise<EnhancedClipboardData> {
@@ -165,7 +86,8 @@ export function createMessageContent(prompt: string, clipboardData: EnhancedClip
 
   // Add clipboard text if present
   if (clipboardData.text) {
-    const textToAdd = prompt.trim() ? `\n\n${clipboardData.text}` : clipboardData.text;
+    // With an instruction, fence the clipboard text so the model can tell the two apart
+    const textToAdd = prompt.trim() ? `\n\n<clipboard>\n${clipboardData.text}\n</clipboard>` : clipboardData.text;
     if (content.length > 0 && content[0].type === "text") {
       content[0].text += textToAdd;
     } else {
@@ -202,10 +124,7 @@ function ChatInputForm({ onSubmit }: { onSubmit: (input: string) => Promise<void
 
   const handleSubmit = async (values: { message: string }) => {
     if (!values.message.trim()) {
-      showFailureToast({
-        title: "Empty Message",
-        message: "Please enter a message",
-      });
+      showFailureToast("Please enter a message", { title: "Empty Message" });
       return;
     }
 
@@ -214,10 +133,8 @@ function ChatInputForm({ onSubmit }: { onSubmit: (input: string) => Promise<void
       await onSubmit(values.message);
       pop();
     } catch (error) {
-      showFailureToast({
-        title: "Error",
-        message: error instanceof Error ? error.message : "Failed to send message",
-      });
+      console.error(error);
+      showFailureToast(error, { title: "Error" });
     } finally {
       setIsLoading(false);
     }
@@ -254,7 +171,6 @@ export function ChatView({ initialMessages }: { initialMessages: ChatMessage[] }
   const [messages, setMessages] = useState<ChatMessage[]>(initialMessages);
   const [isLoading, setIsLoading] = useState(false);
   const { pop, push } = useNavigation();
-  const preferences = getPreferenceValues<Preferences>();
 
   // Format messages for display
   const displayMessages = [...messages].reverse();
@@ -302,8 +218,8 @@ export function ChatView({ initialMessages }: { initialMessages: ChatMessage[] }
       setIsLoading(true);
 
       try {
-        // Call OpenAI with the full conversation history
-        const response = await callOpenAI(newMessages, preferences);
+        // Send the full conversation history to the configured model
+        const response = await callAI(newMessages);
         const assistantMessage: ChatMessage = { role: "assistant", content: response };
         setMessages([...newMessages, assistantMessage]);
 
@@ -312,17 +228,15 @@ export function ChatView({ initialMessages }: { initialMessages: ChatMessage[] }
           title: "Response received",
         });
       } catch (error) {
-        showFailureToast({
-          title: "Error",
-          message: error instanceof Error ? error.message : "Failed to get AI response",
-        });
+        console.error(error);
+        showFailureToast(error, { title: "Error" });
       } finally {
         setIsLoading(false);
       }
     };
 
     push(<ChatInputForm onSubmit={handleSubmit} />);
-  }, [messages, preferences, push]);
+  }, [messages, push]);
 
   return (
     <Detail
@@ -392,7 +306,7 @@ async function loadSavedHotkeys(): Promise<HotKey[]> {
 }
 
 // Function to add item to history
-async function addToHistory(item: HistoryItem, preferences: Preferences) {
+async function addToHistory(item: HistoryItem) {
   try {
     const history = await LocalStorage.getItem("clipyai_history");
     let historyItems: HistoryItem[] = [];
@@ -405,7 +319,7 @@ async function addToHistory(item: HistoryItem, preferences: Preferences) {
     historyItems.unshift(item);
 
     // Limit history size
-    const limit = parseInt(preferences.historyLimit) || 20;
+    const limit = (await getSettings()).historyLimit;
     if (historyItems.length > limit) {
       historyItems = historyItems.slice(0, limit);
     }
@@ -421,7 +335,6 @@ function MainMenu() {
   const [hotkeys, setHotkeys] = useState<HotKey[]>(DEFAULT_HOTKEYS);
   const [isLoading, setIsLoading] = useState(false);
   const { push, pop } = useNavigation();
-  const preferences = getPreferenceValues<Preferences>();
 
   const loadClipboard = useCallback(async () => {
     const data = await loadClipboardData();
@@ -433,11 +346,21 @@ function MainMenu() {
     setHotkeys(savedHotkeys);
   }, []);
 
+  const [aiSetup, setAISetup] = useState<ActiveSetup>();
+  const loadAISetup = useCallback(async () => {
+    setAISetup(await getActiveSetup());
+  }, []);
+
+  const openAISetup = useCallback(() => {
+    push(<AISetupView onComplete={loadAISetup} />);
+  }, [push, loadAISetup]);
+
   // Load initial data
   useEffect(() => {
     loadClipboard();
     loadHotkeys();
-  }, [loadClipboard, loadHotkeys]);
+    loadAISetup();
+  }, [loadClipboard, loadHotkeys, loadAISetup]);
 
   // Watch for changes in LocalStorage
   useEffect(() => {
@@ -470,20 +393,18 @@ function MainMenu() {
 
   const executeHotkey = useCallback(
     async (hotkey: HotKey) => {
-      if (!preferences.apiKey?.trim()) {
-        showFailureToast({
-          title: "API Key Required",
-          message: "Please set your OpenAI API key in preferences",
+      if (!(await getActiveSetup())) {
+        showToast({
+          style: Toast.Style.Failure,
+          title: "Set up AI first",
+          message: "Choose a provider, API key and model",
         });
-        openExtensionPreferences();
+        openAISetup();
         return;
       }
 
       if (clipboardData.type === "empty") {
-        showFailureToast({
-          title: "No Content",
-          message: "No text or image found in clipboard",
-        });
+        showFailureToast("No text or image found in clipboard", { title: "No Content" });
         return;
       }
 
@@ -495,9 +416,12 @@ function MainMenu() {
 
       try {
         const userContent = createMessageContent(hotkey.prompt, clipboardData);
-        const messages: ChatMessage[] = [{ role: "user", content: userContent }];
+        const messages: ChatMessage[] = [
+          { role: "system", content: QUICK_ACTION_SYSTEM_PROMPT },
+          { role: "user", content: userContent },
+        ];
 
-        const result = await callOpenAI(messages, preferences);
+        const result = await callAI(messages);
 
         // Add to history
         const historyItem: HistoryItem = {
@@ -507,7 +431,7 @@ function MainMenu() {
           clipboardData,
           result,
         };
-        await addToHistory(historyItem, preferences);
+        await addToHistory(historyItem);
 
         push(<ResultView result={result} clipboardData={clipboardData} hotkey={hotkey} />);
 
@@ -516,32 +440,28 @@ function MainMenu() {
           title: "Response generated",
         });
       } catch (error) {
-        showFailureToast({
-          title: "Error",
-          message: error instanceof Error ? error.message : "Failed to process request",
-        });
+        console.error(error);
+        showFailureToast(error, { title: "Error" });
       } finally {
         setIsLoading(false);
       }
     },
-    [preferences, clipboardData, push],
+    [clipboardData, push, openAISetup],
   );
 
   const startChat = useCallback(async () => {
-    if (!preferences.apiKey?.trim()) {
-      showFailureToast({
-        title: "API Key Required",
-        message: "Please set your OpenAI API key in preferences",
+    if (!(await getActiveSetup())) {
+      showToast({
+        style: Toast.Style.Failure,
+        title: "Set up AI first",
+        message: "Choose a provider, API key and model",
       });
-      openExtensionPreferences();
+      openAISetup();
       return;
     }
 
     if (clipboardData.type === "empty") {
-      showFailureToast({
-        title: "No Content",
-        message: "No text or image found in clipboard",
-      });
+      showFailureToast("No text or image found in clipboard", { title: "No Content" });
       return;
     }
 
@@ -564,14 +484,12 @@ function MainMenu() {
         title: "Chat started",
       });
     } catch (error) {
-      showFailureToast({
-        title: "Error",
-        message: error instanceof Error ? error.message : "Failed to start chat",
-      });
+      console.error(error);
+      showFailureToast(error, { title: "Error" });
     } finally {
       setIsLoading(false);
     }
-  }, [preferences, clipboardData, push]);
+  }, [clipboardData, push, openAISetup]);
 
   const hasValidClipboard = clipboardData.type !== "empty";
 
@@ -615,8 +533,8 @@ function MainMenu() {
   const settingActionPanel = (
     <ActionPanel.Section title="Settings">
       <Action title="View History" icon={Icon.Clock} onAction={() => push(<HistoryView />)} />
+      <Action title="Set up AI" icon={Icon.Stars} onAction={openAISetup} />
       <Action title="Manage Hotkeys" icon={Icon.Gear} onAction={openHotkeySettings} />
-      <Action title="Open Extension Preferences" icon={Icon.Cog} onAction={openExtensionPreferences} />
       <Action title="Refresh Clipboard" icon={Icon.ArrowClockwise} onAction={loadClipboard} />
     </ActionPanel.Section>
   );
@@ -627,6 +545,24 @@ function MainMenu() {
       searchBarPlaceholder="Search hotkeys..."
       actions={<ActionPanel>{settingActionPanel}</ActionPanel>}
     >
+      <List.Section title="AI">
+        <List.Item
+          title={aiSetup ? providerLabel(aiSetup.provider) : "Setup AI"}
+          subtitle={aiSetup ? aiSetup.model || "Raycast default model" : "Choose a provider, API key and model"}
+          icon={Icon.Stars}
+          accessories={[
+            aiSetup
+              ? { tag: { value: "Ready", color: Color.Green } }
+              : { tag: { value: "Not set up", color: Color.Orange } },
+          ]}
+          actions={
+            <ActionPanel>
+              <Action title={aiSetup ? "Change AI Setup" : "Set up AI"} icon={Icon.Stars} onAction={openAISetup} />
+              {settingActionPanel}
+            </ActionPanel>
+          }
+        />
+      </List.Section>
       <List.Section title="Chat">
         <List.Item
           title="Start Chat"

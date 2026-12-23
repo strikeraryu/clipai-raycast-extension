@@ -60,10 +60,7 @@ function HotkeyForm({ hotkey, onSave }: { hotkey?: HotKey; onSave: (hotkey: HotK
 
   const handleSubmit = (values: { title: string; subtitle: string; prompt: string; icon: Icon }) => {
     if (!values.title.trim() || !values.subtitle.trim() || !values.prompt.trim()) {
-      showFailureToast({
-        title: "Missing Fields",
-        message: "Please fill in all required fields",
-      });
+      showFailureToast("Please fill in all required fields", { title: "Missing Fields" });
       return;
     }
 
@@ -152,10 +149,7 @@ export function HotkeysSettingsView({
         }
       } catch (error) {
         console.error("Failed to save hotkeys:", error);
-        showFailureToast({
-          title: "Error",
-          message: "Failed to save hotkeys",
-        });
+        showFailureToast("Failed to save hotkeys", { title: "Error" });
       }
     },
     [onSettingsChange],

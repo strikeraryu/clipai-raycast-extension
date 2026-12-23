@@ -2,12 +2,12 @@
 
 # ClipyAI
 
-A powerful Raycast extension that brings AI-powered clipboard enhancement to your workflow. ClipyAI seamlessly integrates with OpenAI's GPT models to help you process both text and images directly from your clipboard.
+A powerful Raycast extension that brings AI-powered clipboard enhancement to your workflow. ClipyAI works with OpenAI, Anthropic (Claude), Google Gemini or Raycast AI to help you process both text and images directly from your clipboard.
 
 ## Features
 
-- 🤖 **AI-Powered Processing**: Leverage OpenAI's GPT models for intelligent text and image processing
-- 🖼️ **Image Support**: Automatically switches to vision-enabled models when processing images
+- 🤖 **AI-Powered Processing**: Use OpenAI, Claude, Gemini or Raycast AI models for text and image processing
+- 🖼️ **Image Support**: Works with images on OpenAI, Claude and Gemini models
 - ⚡ **Quick Actions**: Customizable hotkeys for common tasks
 - 📝 **Action History**: Keep track of your last 20 actions (configurable)
 - 💬 **Interactive Chat**: Start conversations with your clipboard content
@@ -17,25 +17,28 @@ A powerful Raycast extension that brings AI-powered clipboard enhancement to you
 ## Requirements
 
 - Raycast
-- OpenAI API Key
+- An API key for OpenAI, Anthropic (Claude) or Google Gemini, or a Raycast Pro subscription for Raycast AI
 - macOS
 
 ## Setup
 
 1. Install the extension through Raycast
-2. Set your OpenAI API key in the extension preferences
-3. (Optional) Customize your hotkeys and quick actions
-4. (Optional) Adjust history limit in preferences
+2. Run the **Setup AI** command: pick a provider, paste its API key (checked right away), then pick a model from the provider's live list
+3. Run **Setup AI** again any time to switch provider, key or model, or to change Advanced Settings
+4. (Optional) Customize your hotkeys and quick actions
+5. (Optional) Adjust temperature, max tokens and history limit in **Setup AI → Advanced Settings**
 
 ## Configuration
 
 ### API Settings
 
-- **API Key**: Your OpenAI API key
-- **Model**: Choose your preferred GPT model
-- **Temperature**: Adjust response creativity (0.0 - 1.0)
-- **Max Tokens**: Set maximum response length
-- **History Limit**: Set number of actions to keep in history (default: 20)
+- **Provider, API key and model**: Set with the **Setup AI** command (OpenAI, Anthropic (Claude), Google Gemini, or Raycast AI with Raycast Pro, text only). Keys are kept in Raycast's encrypted local storage, one per provider. The model list is fetched from the provider each time, so new models show up without an extension update; you can also type any model ID.
+- **Advanced Settings** (in **Setup AI**):
+  - **Temperature**: Response creativity (0.0 - 2.0)
+  - **Max Tokens**: Maximum response length
+  - **History Limit**: Number of actions to keep in history (default: 20)
+
+All settings live in the **Setup AI** command; the extension has no Raycast preferences.
 
 ### Hotkeys
 

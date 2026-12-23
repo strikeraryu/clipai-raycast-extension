@@ -1,5 +1,29 @@
 # ClipyAI Changelog
 
+## [Multiple AI Providers] - {PR_MERGE_DATE}
+
+### Added
+
+- Support for Anthropic (Claude), Google Gemini and Raycast AI (Raycast Pro, text only), alongside OpenAI
+- New **Setup AI** command: pick a provider, enter its API key (checked right away), then pick a model
+- Model list is loaded live from the provider, so new models show up without an update; any model ID can also be typed in
+- Main screen shows the current provider and model, and opens Setup AI when nothing is set up
+- Advanced Settings in Setup AI for temperature, max tokens and history limit
+
+### Changed
+
+- Quick actions now return only the finished text: one version, no options or preamble
+- Rewrote the built-in quick action prompts
+- Newer OpenAI (gpt-5, o-series) and Gemini 2.5+ models get enough token headroom to answer
+
+### Removed
+
+- All extension preferences. Provider, API key, model and advanced settings now live in **Setup AI**; existing users need to run it once
+
+### Fixed
+
+- Error toasts showed "[object Object]" instead of the actual error message
+
 ## [1.0.0] - Initial Release {PR_MERGE_DATE}
 
 ### Features
